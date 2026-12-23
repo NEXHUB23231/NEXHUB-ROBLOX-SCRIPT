@@ -1,0 +1,559 @@
+-- NEXUSHUB | Knife For Animals | V.01 | MOBILE
+-- Saves itself to the executor workspace, so Auto Rejoin can start it again.
+local SRC=[==[
+-- NEXUSHUB | Knife For Animals | V.01
+local MOBILE=true
+local FILE="NEXUSHUB_KnifeForAnimals_Mobile.lua"
+local function start()
+local SN=loadstring(game:HttpGet("https://scriptnow.net/ui/v1.luau"))()
+local E=getgenv()
+local UIS=game:GetService("UserInputService")
+if MOBILE=="auto" then MOBILE=UIS.TouchEnabled and not UIS.KeyboardEnabled end
+-- fallbacks for executors that lack some functions
+local writefile=writefile or function() end
+local readfile=readfile or function() error("no readfile") end
+local isfile=isfile or function(p) return (pcall(readfile,p)) end
+local getcustomasset=getcustomasset or getsynasset
+local queue_on_teleport=queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+local function decode64(d)
+ local A="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+ local o,v,n={},0,0
+ for ch in d:gmatch("[%w%+/]") do
+  v=v*64+A:find(ch,1,true)-1 n+=6
+  if n>=8 then n-=8 local p=2^n table.insert(o,string.char(math.floor(v/p))) v=v%p end
+ end
+ return table.concat(o)
+end
+local P=game:GetService("Players").LocalPlayer
+local RS=game:GetService("ReplicatedStorage")
+local R=RS:WaitForChild("Remotes",10)
+local C=P:WaitForChild("PlayerScripts",10):WaitForChild("Client",10):WaitForChild("Controllers",10)
+local FC,KS,SideMenu=require(C.FieldController),require(C.KnifeStage),require(C.AnimalSideMenu)
+local G=RS.Shared.Game
+local Favorite,CC,KC,Snow,KT=require(G.Favorite),require(G.ContentConfig),require(G.KnifeCatalog),require(G.Snowmen),require(G.KnifeThrow)
+local run=(E.SN_KFA or 0)+1 E.SN_KFA=run
+local function current() return E.SN_KFA==run end
+if E.SN_KFA_CONNS then for _,c in E.SN_KFA_CONNS do c:Disconnect() end end
+if E.SN_KFA_GUI then pcall(function() E.SN_KFA_GUI:Destroy() end) end
+local RANK,NAMES={},{}
+for n,v in pairs(CC.Rarities) do RANK[n]=type(v)=="table" and v.Order or v table.insert(NAMES,n) end
+table.sort(NAMES,function(a,b) return RANK[a]<RANK[b] end)
+local function rank(r) return RANK[r] or 99 end
+local mode,minRank,extraDelay,sellMax="Best Animal",0,0,2
+local useLuck,showCatch,trainSecs,throwCount=false,true,50,5
+local stats={caught=0,throws=0,rejected=0,missed=0,sold=0,cut=0,cycles=0,startAt=nil}
+E.SN_KFA_STATE=stats
+local busy,reply
+local xmas={safe=true,candy=true}
+
+local gui=Instance.new("ScreenGui")
+gui.Name="NexusCatch" gui.ResetOnSpawn=false gui.DisplayOrder=50
+gui.Parent=(gethui and gethui()) or game:GetService("CoreGui")
+E.SN_KFA_GUI=gui
+local label=Instance.new("TextLabel")
+label.Name="CatchText" label.AnchorPoint=Vector2.new(0.5,1) label.Position=UDim2.new(0.5,0,1,-120)
+label.Size=UDim2.fromOffset(520,40) label.BackgroundColor3=Color3.fromRGB(15,15,22) label.BackgroundTransparency=0.2
+label.Font=Enum.Font.GothamBold label.TextSize=18 label.TextColor3=Color3.new(1,1,1) label.Visible=false
+label.Parent=gui
+if MOBILE then label.Size=UDim2.fromOffset(330,28) label.TextSize=13 label.Position=UDim2.new(0.5,0,1,-64) end
+Instance.new("UICorner",label).CornerRadius=UDim.new(0,10)
+local shown=0
+local function showPet(r)
+ if not showCatch then return end
+ shown+=1 local mine=shown
+ task.spawn(function()
+  task.wait(0.3)
+  local inv=P:FindFirstChild("PetInventory")
+  local pet=inv and r.petId and inv:FindFirstChild(tostring(r.petId))
+  local mut=pet and pet:GetAttribute("MutationIds")
+  local name=(mut and mut~="" and (mut.." ") or "")..tostring(r.speciesId or "animal")
+  local col=CC.Rarities[r.rarity]
+  label.TextColor3=(type(col)=="table" and typeof(col.Text)=="Color3" and col.Text) or Color3.new(1,1,1)
+  label.Text="Caught: "..name.." ("..tostring(r.rarity)..")  -  total: "..stats.caught
+  label.Visible=true
+  task.wait(8)
+  if shown==mine then label.Visible=false end
+ end)
+end
+local lastDur
+E.SN_KFA_CONNS={
+ R.CatchResult.OnClientEvent:Connect(function(r) if type(r)=="table" then reply=r if r.caught then stats.caught+=1 showPet(r) end end end),
+ R.KnifeThrow.OnClientEvent:Connect(function(k,who,d)
+  if k=="miss" then reply={reason="miss"}
+  elseif k=="throw" and who==P and type(d)=="table" then lastDur=tonumber(d.duration) end
+ end),
+}
+local function char()
+ local c=P.Character local h=c and c:FindFirstChildOfClass("Humanoid")
+ if h and h.Health>0 and c:FindFirstChild("HumanoidRootPart") and c:FindFirstChild("Head") then return c,h end
+ return nil
+end
+local function wait_(active,s) local t=os.clock() while active() and current() and os.clock()-t<s do task.wait(0.2) end end
+local function safe(l,fn) local ok,err=pcall(fn) if not ok then warn("[SN] "..l..": "..tostring(err)) end end
+local function leaveDeck() if KS.isAiming() then pcall(KS.leave) local t=os.clock() while KS.state()~="idle" and os.clock()-t<4 do task.wait(0.1) end end end
+local function leaveTread() if P:GetAttribute("OnTreadmill") then R.ExitTreadmill:FireServer() task.wait(1.5) end end
+local function equipKnife() local _,h=char() local k=P.Backpack:FindFirstChild("Knife") if h and k then h:EquipTool(k) end end
+local function inHall() local v=P:GetAttribute("GiftHall") return v~=nil and v~=false and v~=0 end
+
+local THEMES={"Nexus Blue","Christmas","Purple","Red","Midnight","Dark","Light"}
+local function rgb(r,g,b) return Color3.fromRGB(r,g,b) end
+local function tint(base,t) local o=table.clone(SN.Themes[base]) for k,v in t do o[k]=v end return o end
+local LOOK={
+ ["Nexus Blue"]=tint("Midnight",{Accent=rgb(5,92,255),Switch=rgb(5,92,255)}),
+ Christmas=tint("Dark",{Background=rgb(16,28,22),Sidebar=rgb(12,22,17),Element=rgb(24,42,33),ElementHover=rgb(31,54,42),Well=rgb(11,20,15),Accent=rgb(230,50,60),Switch=rgb(60,190,90)}),
+ Purple=tint("Midnight",{Accent=rgb(150,80,255),Switch=rgb(150,80,255)}),
+ Red=tint("Dark",{Accent=rgb(235,50,60),Switch=rgb(235,50,60)}),
+}
+local THEMEFILE="NEXUSHUB_KFA_theme.txt"
+if not E.SN_KFA_THEME then pcall(function() if isfile(THEMEFILE) then E.SN_KFA_THEME=readfile(THEMEFILE) end end) end
+if not table.find(THEMES,E.SN_KFA_THEME or "") then E.SN_KFA_THEME="Nexus Blue" end
+local W=SN:CreateWindow({Title="NEXUSHUB",Subtitle="Knife For Animals  V.01",Theme=LOOK[E.SN_KFA_THEME] or E.SN_KFA_THEME,ConfigFolder="NEXUSHUB_KFA",AutoSave=true,
+ Size=MOBILE and UDim2.fromOffset(460,300) or nil,OnClose=function() if current() then E.SN_KFA=run+1 end end})
+-- logo in place of the letter badge and title
+pcall(function()
+ local LOGO="NEXUSHUB_logo.png"
+ local data=[[iVBORw0KGgoAAAANSUhEUgAAAQAAAAAwBAMAAAAMUblMAAAAG1BMVEUAAAD6+/36+/36+/36+/0FXP8FXP8FXP8FXP+f9ZX2AAAA
+CXRSTlMAQIDA/0CAwP+VuhH4AAAET0lEQVR42sWYv2/bRhzFPyRFuUgH31lBu8W03SIrKRVFVqFT28VBYSdjnAxZ+2Nwm63NECBB
+iy5dGqDwHqDgH5DUa5zUptHNSGRxTFHLOiCbDYodSIpHiraziLpJ4pH3fff43vueZHD2sDekjIcPmeowzi5/ewmA0b3ZAFhvMxxK
+Cbz5dZoAGmds/85i7z8f7O8EH1A/APvb0Q8AnP7y0zlvaWoAml8f+OnHEyXqB7AuNOUrMV0XmBX1538vfI9rBmDHj/WvUyZgEoD9
+5ROKAOI6NGB6QE8Bpz6wEANDABtO6gBgSKD9V3Z1wQGepgyFtb0C05nU3nXYqk8Dy5Mh7RLVKMICBTHAHLyq0wUr5ekN4i0wDM2U
+UiClkBJE5lGJAKk/J6WUUgJrq8mF1Yq8X5tMQsPdL97jMAJWnGgbwOrGz8xOOhdtX/6E1yHQ8hj80+VvBVx242eY7QTZ67DZwQdo
+Xrv2/D036ezfize/3QegE+/4pRxoFXPnK3gJgCUquOsnqjE86Bem2uLi40Yy/Wk5iAyvQIBLlHal9uTDTqQwBbQgUvqMhvaiEDNv
+lZuRJVQFAWA6eRwMsw9BF2/bcCAorCGzW9Q5pYeAIRAagEELwNses6cRAMs5gF62cKSEJSxRIgBBvHuh+v/dAvs+QnsFcQBgZVYc
+6QSA6VasEkB7qUzAuzfQU1W04UDpaXRouwx8TZ8VKyQqiNS7H3WLJhOoggaCbv62R+FN4kfjSm9FbtEVgHhv/ESZAIXxmQKO+wCb
+1YiuboIBYaO4IQGshAB7TZeDAraWeDsWWcZypCoIGKbNTQ4VpYDSSJIAo1IO7CVpBAzUbSKtDUVhyaLnjDGiix8o23AUOkCL/mIw
+58Qv9alDZ+zvYc6AJUrOBWB3WQCy6ryX6zRh5+MGwKqvlQHDC3r2Nxz4ZWxeyYbpHsfOHS/eA/go8dNzH5j7sQzgYAu46ZomYPta
+mSSQwztiUDoH9Cq2kWSAVX1uTIPDP8eXPoZZ6lS9bGO5A7Jt7U8u4EEQJLeDA+DktUT170Bbu76adMP3C2VcwHL++GLi8UH2EyFt
+2oPQEkTKUCJRQauTnmEtNzeLvl3XeKDGjvxwE5DEDWgWuB6kweu3BmUKgi76ygM8CIj7Ht72SInEWAyRchymBRVl3iPMFxmZcKtU
+Juk9pne2vZIbw7QLHIMlxkfXONSTWg+gk+zxkabuVyb2pTLTAMvt6ujXN5R2gTgAh6N+agCVe0Hp4vP5OZkavsg3MdgymPvcB6sL
+R6nKrJTpp9QxTDb84pXVKKTGYXKl9NMUDmsF0CxmxI1LfppGNY1GotP4MDHNjSuPskCuC8D1RNIJ7XcX7wGM9t36ADiFf6aSf4Y4
+2q0PQJ4V68vzOxMH3+mLUJhJEtp32/M7PrWPBlxde8LaghTxLOrTUMLodABGL2ZRn0aYCv74ITMZ5p9p45hRfRonwZIYHj9mVuN/
+WIZdL2kM96gAAAAASUVORK5CYII=]]
+ local png=decode64(data)
+ local sum=0 for i=1,#png do sum+=i*png:byte(i) end
+ E.SN_KFA_LOGOSUM=sum%1000003
+ writefile(LOGO,png)
+ E.SN_KFA_LOGOID=getcustomasset(LOGO)
+ local title
+ for _,g in {(gethui and gethui()) or false,game:GetService("CoreGui")} do if g and not title then for _,t in g:GetDescendants() do
+  if t:IsA("TextLabel") and t.Text=="NEXUSHUB" and t.Parent.Parent:FindFirstChild("Close") then title=t break end
+ end end end
+ local holder=title.Parent
+ for _,d in holder.Parent:GetChildren() do if d:IsA("Frame") and d~=holder and d.Position.X.Offset<20 and d.AbsoluteSize.X<30 then d.Visible=false end end
+ holder.Position=UDim2.new(0,12,holder.Position.Y.Scale,holder.Position.Y.Offset)
+ title.AutomaticSize=Enum.AutomaticSize.None title.Size=UDim2.fromOffset(118,22) title.TextTransparency=1
+ holder.AutomaticSize=Enum.AutomaticSize.None holder.Size=UDim2.new(0,124,holder.Size.Y.Scale,holder.Size.Y.Offset)
+ for _,d in holder:GetChildren() do if d:IsA("TextLabel") and d~=title then d.AutomaticSize=Enum.AutomaticSize.None d.Size=UDim2.fromOffset(124,12) end end
+ local img=Instance.new("ImageLabel") img.Name="NexusLogo" img.Size=UDim2.fromScale(1,1) img.ScaleType=Enum.ScaleType.Fit
+ img.Image=E.SN_KFA_LOGOID img.ZIndex=title.ZIndex+1
+ img.BackgroundColor3=Color3.fromRGB(18,20,30) img.BackgroundTransparency=E.SN_KFA_THEME=="Light" and 0 or 1
+ Instance.new("UICorner",img).CornerRadius=UDim.new(0,5)
+ img.Parent=title
+end)
+-- phones have no RightShift: a draggable logo button hides and shows the menu
+if MOBILE then
+ local b=Instance.new("TextButton") b.Name="NexusOpen" b.AutoButtonColor=false b.Text=""
+ b.AnchorPoint=Vector2.new(0.5,0) b.Position=UDim2.new(0.5,0,0,6) b.Size=UDim2.fromOffset(132,32)
+ b.BackgroundColor3=Color3.fromRGB(18,20,30) b.BackgroundTransparency=0.1
+ Instance.new("UICorner",b).CornerRadius=UDim.new(0,9)
+ local st=Instance.new("UIStroke",b) st.Color=Color3.fromRGB(5,92,255) st.Thickness=1.5 st.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
+ if E.SN_KFA_LOGOID then
+  local i=Instance.new("ImageLabel") i.BackgroundTransparency=1 i.AnchorPoint=Vector2.new(0.5,0.5) i.Position=UDim2.fromScale(0.5,0.5)
+  i.Size=UDim2.new(1,-14,1,-8) i.ScaleType=Enum.ScaleType.Fit i.Image=E.SN_KFA_LOGOID i.Parent=b
+ else b.Text="NEXUSHUB" b.Font=Enum.Font.GothamBold b.TextSize=14 b.TextColor3=Color3.new(1,1,1) end
+ b.Parent=gui
+ local input,from,pos,moved
+ local function press(i) return i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 end
+ b.InputBegan:Connect(function(i) if press(i) and not input then input,from,pos,moved=i,i.Position,b.Position,false end end)
+ table.insert(E.SN_KFA_CONNS,UIS.InputChanged:Connect(function(i)
+  if not input or (i~=input and i.UserInputType~=Enum.UserInputType.MouseMovement) then return end
+  local d=i.Position-from
+  if d.Magnitude>14 then moved=true end
+  if moved then b.Position=UDim2.new(pos.X.Scale,pos.X.Offset+d.X,pos.Y.Scale,pos.Y.Offset+d.Y) end
+ end))
+ table.insert(E.SN_KFA_CONNS,UIS.InputEnded:Connect(function(i)
+  if input and (i==input or i.UserInputType==Enum.UserInputType.MouseButton1) then input=nil if not moved then W:Toggle() end end
+ end))
+end
+local Main=W:CreateTab({Name="Main",Icon="swords"})
+local Xmas=W:CreateTab({Name="Christmas",Icon="gift"})
+local Up=W:CreateTab({Name="Upgrades",Icon="chevrons-up"})
+local Shop=W:CreateTab({Name="Shop",Icon="shopping-cart"})
+local Stat=W:CreateTab({Name="Status",Icon="activity"})
+local Set=W:CreateTab({Name="Settings",Icon="settings"})
+local UI={} E.SN_KFA_UI=UI
+local function toggle(tab,name,def,cb)
+ local t=tab:CreateToggle({Name=name,Flag=name,Default=def or false,Callback=cb})
+ UI[name]=t
+ return t
+end
+local status=Main:CreateLabel("Status: idle")
+local throwT,trainT,cycleT
+
+-- after a throw the server refuses the next one for: flight time + about 2.6 s
+local COOLDOWN=2.6
+local nextAt,deckAt=0,0
+local skip={}
+local function income(a) local d=CC.Animals[a.speciesId] return d and tonumber(d.IncomePerSecond) or 0 end
+local function pick()
+ local c=char() if not c then return nil end
+ local from=c.Head.Position local best,score,tie
+ for _,a in pairs(FC.list()) do
+  if a.reachable and a.mode~="gone" and a.mode~="held" and a.root and rank(a.rarity)>=minRank and (skip[a.id] or 0)<os.clock() then
+   local flight=KT.flight((a.root.Position-from).Magnitude)
+   local s
+   if mode=="Fastest" then s=-flight
+   elseif mode=="Highest Rarity" then s=rank(a.rarity)
+   elseif mode=="Best Income / Time" then s=income(a)/(flight+COOLDOWN)
+   else s=income(a) end
+   if not score or s>score or (s==score and flight<tie) then best,score,tie=a,s,flight end
+  end
+ end
+ return best
+end
+local function throwOnce(active,prefix)
+ local c=char() if not c then status:SetText("Status: waiting for character") return false end
+ if inHall() then status:SetText("Status: in the event") return false end
+ if P:GetAttribute("BackpackFull") then status:SetText("Status: backpack full - turn on selling") return false end
+ leaveTread()
+ if not KS.isAiming() then
+  if KS.state()=="idle" then status:SetText("Status: going to the deck") KS.enterNow() end
+  local t=os.clock() while active() and not KS.isAiming() and os.clock()-t<6 do task.wait(0.1) end
+  if not KS.isAiming() then return false end
+  deckAt=os.clock()
+ end
+ while active() and current() and (os.clock()<nextAt or os.clock()-deckAt<1.2) do task.wait(0.03) end
+ if busy or not active() or not KS.isAiming() then return false end
+ equipKnife()
+ if useLuck and (P:GetAttribute("LuckyCasts") or 0)>0 and not P:GetAttribute("LuckyArmed") then
+  R.LuckyCast:FireServer("Use")
+  local t=os.clock() while not P:GetAttribute("LuckyArmed") and os.clock()-t<1 do task.wait(0.05) end
+ end
+ c=char() local a=c and pick()
+ if not a then status:SetText("Status: no target (Min Rarity / range)") return false end
+ status:SetText(prefix.."throwing at "..tostring(a.speciesId).." ("..tostring(a.rarity)..")")
+ reply,lastDur=nil,nil
+ local from,to=c.Head.Position,FC.aimPoint(a)
+ local flight=KT.flight((to-from).Magnitude)
+ R.KnifeThrow:FireServer("hold",true)
+ R.KnifeThrow:FireServer("throw",{id=a.id,from=from,to=to})
+ local s=os.clock()
+ while active() and not reply and os.clock()-s<2 do task.wait() end
+ task.wait()
+ if reply and reply.reason=="TooSoon" then stats.rejected+=1 nextAt=os.clock()+0.25 return false end
+ if not reply or reply.reason=="miss" then stats.missed+=1 skip[a.id]=os.clock()+6 nextAt=os.clock()+0.5 return false end
+ stats.startAt=stats.startAt or s
+ stats.throws+=1
+ nextAt=s+(lastDur or flight)+COOLDOWN+extraDelay
+ return true
+end
+local lastOffer
+local function trainStep()
+ if busy or not char() or inHall() then return end
+ if not P:GetAttribute("OnTreadmill") then
+  leaveDeck()
+  local b=workspace.Map.Bases:FindFirstChild(tostring(P:GetAttribute("BaseName")))
+  local c=char()
+  if b and c and b:FindFirstChild("_Treadmill") then c:PivotTo(CFrame.new(b._Treadmill:GetPivot().Position+Vector3.new(0,4,0))) task.wait(2) end
+  return
+ end
+ local offer,ends=P:GetAttribute("TreadmillTapOffer"),P:GetAttribute("TreadmillTapOfferEndsAt")
+ if offer and offer~=lastOffer and (ends or 0)>workspace:GetServerTimeNow() then task.wait(0.4) R.TreadmillTap:FireServer(offer) lastOffer=offer end
+end
+local function off(...) for _,t in {...} do if t then t:Set(false) end end end
+local function stopThrowing()
+ if P:GetAttribute("LuckyArmed") then R.LuckyCast:FireServer("Disarm") end
+ leaveDeck()
+end
+
+throwT=toggle(Main,"Auto Throw & Catch",false,function(on,active)
+ if on then off(cycleT,trainT) task.wait(0.5) end
+ while active() and current() do safe("throw",function() if not busy then throwOnce(active,"Status: ") end end) task.wait(0.05) end
+ if not on then status:SetText("Status: off") stopThrowing() end
+end)
+Main:CreateDropdown({Name="Throw Target",Flag="Throw Target",Options={"Best Animal","Best Income / Time","Highest Rarity","Fastest"},Default=mode,Callback=function(v) mode=v end})
+local opts={"All"} for _,n in NAMES do table.insert(opts,n) end
+Main:CreateDropdown({Name="Min Rarity",Flag="Min Rarity",Options=opts,Default="All",Callback=function(v) minRank=v=="All" and 0 or rank(v) end})
+toggle(Main,"Auto Knife Luck (x100)",false,function(on) useLuck=on end)
+local luckLabel=Main:CreateLabel("Knife Luck: ...")
+toggle(Main,"Show Caught Animal",true,function(on) showCatch=on if not on then label.Visible=false end end)
+cycleT=toggle(Main,"Auto Cycle: Train > Throw",false,function(on,active)
+ if on then off(throwT,trainT) task.wait(0.5) end
+ while active() and current() do
+  local t=os.clock()
+  while active() and current() and os.clock()-t<trainSecs do
+   safe("cycle train",trainStep)
+   status:SetText("Cycle: training, "..math.max(0,math.ceil(trainSecs-(os.clock()-t))).." s left")
+   task.wait(0.3)
+  end
+  local done,since=0,os.clock()
+  while active() and current() and done<throwCount and os.clock()-since<30 do
+   safe("cycle throw",function() if not busy and throwOnce(active,"Cycle "..(done+1).."/"..throwCount..": ") then done+=1 since=os.clock() end end)
+   task.wait(0.05)
+  end
+  if active() then stats.cycles+=1 safe("cycle leave",stopThrowing) end
+ end
+ if not on then status:SetText("Status: off") stopThrowing() leaveTread() end
+end)
+Main:CreateSlider({Name="Cycle Train Time",Flag="Cycle Train Time",Min=10,Max=300,Default=50,Step=5,Suffix=" s",Callback=function(n) trainSecs=n end})
+Main:CreateSlider({Name="Cycle Throws",Flag="Cycle Throws",Min=1,Max=30,Default=5,Step=1,Callback=function(n) throwCount=n end})
+trainT=toggle(Main,"Auto Train 2X",false,function(on,active)
+ if on then off(cycleT,throwT) task.wait(0.5) end
+ while active() and current() do safe("train",trainStep) task.wait(0.3) end
+ if not on then leaveTread() end
+end)
+toggle(Main,"Auto Equip Best",false,function(on,active)
+ while active() and current() do R.PetEquipmentAction:FireServer("EquipBest") wait_(active,15) end
+end)
+toggle(Main,"Auto Claim Rewards",false,function(on,active)
+ while active() and current() do
+  local function claim(name,...) pcall(function(...) return R[name]:InvokeServer("Claim",...) end,...) end
+  claim("DailyRewardAction") claim("FreeGiftAction")
+  for i=1,12 do if not active() then break end claim("PlaytimeAction",i) task.wait(0.4) end
+  R.OfflineCashAction:FireServer("Claim") R.IndexAction:FireServer("ClaimAll")
+  wait_(active,60)
+ end
+end)
+local function snowUp()
+ local st=RS:FindFirstChild(Snow.FOLDER) local l={}
+ if st then for i=1,#Snow.SPOTS do if (st:GetAttribute(Snow.attribute(i)) or 0)>0 then table.insert(l,i) end end end
+ return l,st
+end
+toggle(Main,"Auto Cut Snowmen & Candy",false,function(on,active)
+ while active() and current() do
+  safe("snowmen",function()
+   local l,st=snowUp()
+   if #l==0 or not char() or inHall() then return end
+   busy="snow" task.wait(1) leaveDeck() leaveTread()
+   for _,i in l do
+    local c=char() if not active() or not c then break end
+    local spot=Snow.SPOTS[i]
+    c:PivotTo(CFrame.lookAt(spot+Vector3.new(4,1,0),spot+Vector3.new(0,1,0)))
+    task.wait(0.6) equipKnife() R.KnifeThrow:FireServer("hold",true)
+    for n=1,8 do
+     if (st:GetAttribute(Snow.attribute(i)) or 0)<=0 then stats.cut+=1 break end
+     R.SnowmanCut:FireServer("cut",i,n%2==0 and "backslash" or "slash") task.wait(0.35)
+    end
+    c=char() if c then c:PivotTo(CFrame.new(spot+Vector3.new(0,1,0))) end
+    task.wait(0.8)
+   end
+  end)
+  if busy=="snow" then busy=nil end
+  wait_(active,5)
+ end
+end)
+toggle(Main,"Auto Hatch Eggs",false,function(on,active)
+ while active() and current() do
+  safe("eggs",function()
+   for _,egg in P.EggInventory:GetChildren() do
+    if not active() then break end
+    local res=R.HatchHeldEgg:InvokeServer("Hatch",egg.Name,math.random(-18,18),math.random(-18,18))
+    if type(res)=="table" and res.ok then task.wait(1.5) R.HatchHeldEgg:InvokeServer("Done",res.petId) end
+    task.wait(1)
+   end
+  end)
+  wait_(active,5)
+ end
+end)
+
+-- Christmas
+local flat=Vector3.new(1,0,1)
+local function fightStep()
+ local c,h=char() local folder=workspace:FindFirstChild("GiftHallClient")
+ local hall=tonumber(P:GetAttribute("GiftHall"))
+ if not (c and folder and hall) then return end
+ local pos0=c.HumanoidRootPart.Position
+ local center=Vector3.new((hall-1)*500+6000,0,-6000)
+ local score,bpos local push=Vector3.zero
+ for _,m in folder:GetChildren() do
+  local kind=m:IsA("Model") and m:GetAttribute("Kind")
+  if kind then
+   local pos=m:GetPivot().Position
+   if (pos*flat-center).Magnitude<60 then
+    local diff=(pos0-pos)*flat local d=diff.Magnitude
+    if d<3.2 and d>0.1 then push+=diff.Unit*(3.2-d) end
+    local s=d-((kind=="bomb" or kind=="thief") and 25 or 0)
+    if not score or s<score then score,bpos=s,pos end
+   end
+  end
+ end
+ local goal
+ if xmas.safe and push.Magnitude>0.3 then goal=pos0+push.Unit*6
+ elseif bpos then
+  local away=(pos0-bpos)*flat away=away.Magnitude>0.1 and away.Unit or Vector3.new(0,0,1)
+  goal=bpos+away*(xmas.safe and 4.2 or 2)
+ elseif xmas.candy then
+  local nb,nd
+  for _,f in workspace:GetChildren() do if f.Name=="GiftHallCandy" then for _,x in f:GetDescendants() do
+   if x:IsA("BasePart") and (x.Position*flat-center).Magnitude<60 then local d=(x.Position-pos0).Magnitude if not nd or d<nd then nb,nd=x,d end end
+  end end end
+  goal=nb and nb.Position
+ end
+ if goal then
+  local rel=goal*flat-center if rel.Magnitude>56 then goal=center+rel.Unit*56 end
+  h:MoveTo(Vector3.new(goal.X,pos0.Y,goal.Z))
+ end
+end
+local xLabel=Xmas:CreateLabel("Event: checking...")
+local function opening() local t=workspace:GetServerTimeNow() return math.floor((t-900)/1800)*1800+900,t end
+local function toGate() leaveDeck() leaveTread() local c=char() if c then c:PivotTo(CFrame.new(-41,6,-45)) end end
+Xmas:CreateButton({Name="Teleport to Portal",Callback=toGate})
+toggle(Xmas,"Auto Christmas (Join + Fight)",false,function(on,active)
+ local lastTry=0
+ while active() and current() do
+  safe("xmas",function()
+   if inHall() then busy="hall" fightStep() return end
+   if busy=="hall" then busy=nil end
+   local at,t=opening()
+   if not busy and t-at<590 and math.abs((P:GetAttribute("GiftHallUsed") or 0)-at)>1 and os.clock()-lastTry>8 then
+    lastTry=os.clock() busy="hall" toGate() task.wait(1.5)
+    local ok,res=pcall(function() return R.GiftHall:InvokeServer("join") end)
+    print("[SN] event:",ok and type(res)=="table" and tostring(res.ok).." "..tostring(res.reason) or tostring(res))
+    task.wait(1)
+   end
+  end)
+  task.wait(0.1)
+ end
+ if busy=="hall" then busy=nil end
+end)
+toggle(Xmas,"God Mode (Dodge)",true,function(on) xmas.safe=on end)
+toggle(Xmas,"Collect Candy in Hall",true,function(on) xmas.candy=on end)
+Xmas:CreateButton({Name="Leave Event",Callback=function() if inHall() then R.GiftHall:InvokeServer("home") end end})
+
+local function loop(tab,name,every,fn)
+ return toggle(tab,name,false,function(on,active) while active() and current() do safe(name,function() fn(active) end) wait_(active,every) end end)
+end
+local function upBase() R.ProgressionAction:FireServer("UpgradeBase") end
+local function upTread() R.ProgressionAction:FireServer("UpgradeTreadmill") end
+local function upPets() R.PetEquipmentAction:FireServer("Upgrade") end
+loop(Up,"Auto Upgrade All",8,function() upBase() task.wait(0.5) upTread() task.wait(0.5) upPets() end)
+loop(Up,"Auto Upgrade Base",8,upBase)
+loop(Up,"Auto Upgrade Treadmill",8,upTread)
+loop(Up,"Auto Upgrade Pet Capacity",8,upPets)
+local function protected(pet) local m=pet:GetAttribute("MutationIds") return (m~=nil and m~="") or Favorite.on(pet) or SideMenu.keptForGood(pet) end
+loop(Up,"Auto Fuse Pets",8,function()
+ local groups={}
+ for _,pet in P.PetInventory:GetChildren() do
+  if pet:IsA("StringValue") and not protected(pet) then
+   local g=groups[pet.Value] or {} groups[pet.Value]=g table.insert(g,pet.Name)
+   if #g==CC.Fusion.RequiredPets then R.FusePets:InvokeServer(g) break end
+  end
+ end
+end)
+loop(Shop,"Auto Buy Best Knife",20,function(active)
+ local bait=P:GetAttribute("EquippedBait") local have=0
+ local list=table.clone(KC.LIST)
+ for _,k in list do if k.BaitId==bait then have=k.Slot end end
+ table.sort(list,function(a,b) return a.Slot>b.Slot end)
+ for _,k in list do
+  if not active() or k.Slot<=have then break end
+  local res=R.BaitAction:InvokeServer("Buy",k.BaitId)
+  if type(res)=="table" and res.ok then R.BaitAction:InvokeServer("Equip",k.BaitId) break end
+  task.wait(0.3)
+ end
+end)
+loop(Shop,"Auto Sell All Animals",5,function(active)
+ for _,pet in P.PetInventory:GetChildren() do
+  if not active() then break end
+  if pet.Parent and rank(pet:GetAttribute("Rarity"))<=sellMax and not protected(pet) then
+   R.PetEquipmentAction:FireServer("Sell",pet.Name) task.wait(0.4)
+   if not pet.Parent then stats.sold+=1 end
+  end
+ end
+end)
+local so=table.clone(NAMES) table.insert(so,"All")
+Shop:CreateDropdown({Name="Sell Max Rarity",Flag="Sell Max Rarity",Options=so,Default="Uncommon",Callback=function(v) sellMax=v=="All" and 100 or rank(v) end})
+local ITEMS={["Christmas Egg x1"]={"Buy",1},["Christmas Egg x3"]={"Buy",3},["Super Lucky x1"]={"Shop","Lucky1"},["Super Lucky x5"]={"Shop","Lucky5"},["Cash Pack 1h"]={"Shop","Cash1h"},["Cash Pack 4h"]={"Shop","Cash4h"}}
+local item="Christmas Egg x1"
+local function buyCandy() return R.ChristmasAction:InvokeServer(ITEMS[item][1],ITEMS[item][2]) end
+loop(Shop,"Auto Buy Candy Shop",10,buyCandy)
+Shop:CreateDropdown({Name="Candy Item",Flag="Candy Item",Options={"Christmas Egg x1","Christmas Egg x3","Super Lucky x1","Super Lucky x5","Cash Pack 1h","Cash Pack 4h"},Default=item,Callback=function(v) item=v end})
+Shop:CreateButton({Name="Buy Candy Item",Callback=function()
+ local res=buyCandy()
+ SN:Notify({Title="Christmas Shop",Content=(type(res)=="table" and res.ok) and ("Bought: "..item) or "The game declined the purchase"})
+end})
+Shop:CreateButton({Name="Redeem All Codes",Callback=function()
+ local res=R.RedeemCode:InvokeServer("JINGLE")
+ local ok=type(res)=="table" and res.ok
+ SN:Notify({Title="JINGLE",Content=ok and "Redeemed" or ("Not redeemed "..tostring(type(res)=="table" and res.reason or ""))})
+end})
+
+local S={}
+for _,n in {"Caught","Throws","Caught per Minute","Rejected (Too Soon)","Cycles","Sold","Snowmen Cut","Throw Level","Throw Power","Income per Second","Snowmen on Map"} do S[n]=Stat:CreateStat({Name=n,Value=0}) end
+task.spawn(function()
+ while current() do
+  safe("status",function()
+   S["Caught"]:Set(stats.caught) S["Throws"]:Set(stats.throws) S["Rejected (Too Soon)"]:Set(stats.rejected)
+   local mins=stats.startAt and (os.clock()-stats.startAt)/60 or 0
+   S["Caught per Minute"]:Set(mins>0.2 and math.floor(stats.caught/mins*10+0.5)/10 or 0)
+   S["Cycles"]:Set(stats.cycles) S["Sold"]:Set(stats.sold) S["Snowmen Cut"]:Set(stats.cut)
+   S["Throw Level"]:Set(P:GetAttribute("ThrowLevel") or 0) S["Throw Power"]:Set(P:GetAttribute("ThrowPower") or 0)
+   S["Income per Second"]:Set(P:GetAttribute("IncomeRate") or 0) S["Snowmen on Map"]:Set(#snowUp())
+   luckLabel:SetText("Knife Luck: "..tostring(P:GetAttribute("LuckyCasts") or 0).." throws left"..(P:GetAttribute("LuckyArmed") and " (active)" or ""))
+   local at,t=opening()
+   local used=math.abs((P:GetAttribute("GiftHallUsed") or 0)-at)<=1
+   if inHall() then local r=RS:FindFirstChild("GiftHall") xLabel:SetText("Event: in the hall, wave "..tostring(r and r:GetAttribute("Wave") or "?"))
+   elseif t-at<600 and not used then xLabel:SetText("Event: portal OPEN ("..math.ceil(600-(t-at)).." s)")
+   else local w=math.ceil(at+1800-t) xLabel:SetText(string.format("Event: portal opens in %d:%02d",w//60,w%60)) end
+  end)
+  task.wait(1)
+ end
+ gui:Destroy()
+end)
+Set:CreateSlider({Name="Extra Throw Delay",Flag="Extra Throw Delay",Min=0,Max=5,Default=0,Step=0.5,Suffix=" s",Callback=function(n) extraDelay=n end})
+toggle(Set,"Anti AFK",true,function(on,active)
+ if not on then return end
+ local VU=game:GetService("VirtualUser")
+ local function poke() pcall(function() VU:CaptureController() VU:ClickButton2(Vector2.new()) end) end
+ local conn=P.Idled:Connect(poke)
+ while active() and current() do
+  if P:GetAttribute("AfkRejoinAt") then R.AfkIdle:FireServer(false) end -- cancels the game's own reconnect timer
+  wait_(active,5)
+ end
+ conn:Disconnect()
+end)
+local TS=game:GetService("TeleportService")
+local REJOIN="NEXUSHUB_KFA_rejoin.txt"
+toggle(Set,"Auto Rejoin",true,function(on,active)
+ pcall(writefile,REJOIN,on and "1" or "0")
+ if not on then return end
+ if queue_on_teleport and not E.SN_KFA_QUEUED then
+  E.SN_KFA_QUEUED=true
+  queue_on_teleport(([[
+if isfile("NEXUSHUB_KFA_rejoin.txt") and readfile("NEXUSHUB_KFA_rejoin.txt")=="1" then
+ if not game:IsLoaded() then game.Loaded:Wait() end
+ if game.GameId==%d then
+  task.wait(8)
+  for _=1,3 do local ok,err=pcall(function() loadstring(readfile("%s"))() end) if ok then break end warn("[SN] "..tostring(err)) task.wait(8) end
+ end
+end]]):format(game.GameId,FILE))
+ end
+ while active() and current() do
+  local g=game:GetService("CoreGui"):FindFirstChild("RobloxPromptGui")
+  local o=g and g:FindFirstChild("promptOverlay")
+  if o and o:FindFirstChild("ErrorPrompt") then
+   pcall(function() TS:Teleport(game.PlaceId,P) end)
+   wait_(active,10)
+  end
+  task.wait(1)
+ end
+end)
+Set:CreateButton({Name="Rejoin Now",Callback=function() TS:Teleport(game.PlaceId,P) end})
+Set:CreateDropdown({Name="Theme",Options=THEMES,Default=E.SN_KFA_THEME,Callback=function(v)
+ if v==E.SN_KFA_THEME then return end
+ E.SN_KFA_THEME=v E.SN_KFA_TOSETTINGS=true
+ pcall(writefile,THEMEFILE,v)
+ W:SaveConfig()
+ task.spawn(function() task.wait(0.15) E.SN_KFA_START() end)
+end})
+E.SN_KFA_W=W
+if E.SN_KFA_TOSETTINGS then E.SN_KFA_TOSETTINGS=nil Set:Select() end
+W:LoadConfig()
+
+
+end
+getgenv().SN_KFA_START=start
+start()
+]==]
+if writefile then pcall(writefile,"NEXUSHUB_KnifeForAnimals_Mobile.lua",SRC) end
+loadstring(SRC)()
